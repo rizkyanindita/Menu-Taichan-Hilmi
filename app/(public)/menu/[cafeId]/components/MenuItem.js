@@ -5,17 +5,15 @@ import { createPortal } from 'react-dom';
 import { highlightParts } from '@/lib/menuSearch';
 import { menuImageSrc } from '@/lib/driveImage';
 import { getItemVariants, getVariantPriceRange } from '@/lib/variants';
+import { useBackClose } from '@/lib/useBackClose';
 
-// Descriptions tend to lead with repeated boilerplate ("Disajikan dengan...")
-// and bury the actual differentiator in a trailing "(...)" — surface that first.
-const splitDescription = (description) => {
-    if (!description) return { tag: null, main: "" };
-    const match = description.match(/\(([^)]+)\)\s*$/);
-    if (!match) return { tag: null, main: description.trim() };
-    return {
-        tag: match[1].trim(),
-        main: description.slice(0, match.index).trim(),
-    };
+// Keterangan di dalam "(...)" paling belakang dipisah dari teks utamanya.
+// Deskripsi: "Disajikan dengan ... (Paha 10 Tusuk)" -> porsi tampil duluan.
+// Nama: "Taichan Bakar Paha (BAPA)" -> nama jelas besar, kode di baris kecil.
+const splitTrailingNote = (value) => {
+    const text = String(value ?? "").trim();
+    const match = text.match(/^(.+?)\s*\(([^)]+)\)$/s);
+    return match ? { main: match[1], note: match[2].trim() } : { main: text, note: null };
 };
 
 // Menyorot kata yang benar-benar diketik pengguna, supaya jelas kenapa sebuah
@@ -24,7 +22,7 @@ const Highlight = ({ text, tokens }) => {
     if (!tokens || tokens.length === 0) return text;
     return highlightParts(text, tokens).map((part, i) =>
         part.match ? (
-            <mark key={i} className="bg-primary/15 dark:bg-primary/25 text-primary dark:text-orange-300 rounded px-0.5">
+            <mark key={i} className="bg-amber-100 dark:bg-amber-400/25 text-inherit rounded px-0.5">
                 {part.text}
             </mark>
         ) : (
@@ -33,20 +31,28 @@ const Highlight = ({ text, tokens }) => {
     );
 };
 
-// Penanda menu baru sengaja monokrom + satu titik warna merek: cukup menarik
-// mata di antara puluhan kartu, tapi tidak beradu dengan foto makanan dan
-// tidak berkedip. Ukurannya beda tipis antara grid dan list karena thumbnail
-// list cuma 88px.
-const NewBadge = ({ compact = false }) => (
+// Menu yang habis tidak dipromosikan sebagai terlaris.
+export const isTopSeller = (item) => Boolean(item.isBestSeller && !item.isSoldOut);
+
+// Label menempel di sudut foto supaya sesedikit mungkin menutupi makanannya.
+// "Terlaris" memakai warna restoran, "Baru" netral — dua arti, dua tampilan.
+const CardBadge = ({ topSeller }) => (
     <span
-        className={`absolute inline-flex items-center gap-1 rounded-full bg-white/90 dark:bg-black/70 backdrop-blur-sm font-black uppercase text-gray-900 dark:text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10
-            ${compact
-                ? "top-1.5 left-1.5 px-1.5 py-0.5 text-[8px] tracking-[0.1em] gap-0.5"
-                : "top-2 left-2 px-2 py-1 text-[9px] tracking-[0.12em]"
-            }`}
+        className={`absolute top-0 left-0 rounded-br-xl px-2 py-1 text-[11px] font-bold leading-none
+            ${topSeller ? "bg-brand text-white" : "bg-white/95 text-gray-900"}`}
     >
-        <span className={`rounded-full bg-primary ${compact ? "w-1 h-1" : "w-1.5 h-1.5"}`} />
-        Baru
+        {topSeller ? "Terlaris" : "Baru"}
+    </span>
+);
+
+// Kartu tanpa petunjuk tidak terbaca sebagai sesuatu yang bisa diketuk. Ini hanya
+// tulisan, bukan tombol: seluruh kartunya sudah jadi tombol.
+const DetailHint = () => (
+    <span className="inline-flex items-center gap-1 text-[12px] font-bold leading-5 whitespace-nowrap text-brand dark:text-gray-200">
+        Lihat detail
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-0.5">
+            <polyline points="9 6 15 12 9 18" />
+        </svg>
     </span>
 );
 
@@ -57,7 +63,7 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
     const [imageError, setImageError] = useState(false);
     const [imageLoaded, setImageLoaded] = useState(false);
     const [modalImageLoaded, setModalImageLoaded] = useState(false);
-    const [showModal, setShowModal] = useState(false);
+    const [showModal, openModal, closeModal] = useBackClose();
     const [mounted, setMounted] = useState(false);
 
     // URL kartu dan URL modal dihitung sekali dan dipakai konsisten: yang sama
@@ -95,7 +101,13 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
     const priceNumber = Number(item.price);
     const hasPrice = Number.isFinite(priceNumber) && priceNumber > 0;
     const hasImage = !imageError && item.image && String(item.image).trim() !== "";
-    const { tag: descTag, main: descMain } = splitDescription(item.description);
+    const { main: title, note: nameNote } = splitTrailingNote(item.name);
+    const { main: descMain, note: descTag } = splitTrailingNote(item.description);
+    // "Cireng (Isi 8)" sering punya deskripsi "Cireng (Isi 8)" juga — jangan diulang.
+    const details = [nameNote, descTag]
+        .filter((d, i, all) => d && all.findIndex((o) => o?.toLowerCase() === d.toLowerCase()) === i)
+        .join(" · ");
+    const summary = descMain.toLowerCase() === title.toLowerCase() ? "" : descMain;
 
     // Produk dengan pilihan (mis. Frozen/Goreng): kartu menampilkan harga
     // termurah ("Mulai Rp ..."), modal menampilkan harga varian yang dipilih.
@@ -127,11 +139,11 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
     // Accessibility: Close on ESC key
     useEffect(() => {
         const handleKeyDown = (e) => {
-            if (e.key === 'Escape') setShowModal(false);
+            if (e.key === 'Escape') closeModal();
         };
         if (showModal) window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [showModal]);
+    }, [showModal, closeModal]);
 
     const modalContent = (
         <>
@@ -162,7 +174,7 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
             <div
                 className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
                 style={{ animation: 'fade-in 0.2s ease-out' }}
-                onClick={() => setShowModal(false)}
+                onClick={closeModal}
             >
                 {/* MODAL CONTAINER */}
                 <div
@@ -212,14 +224,6 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
                                 </div>
                             )}
 
-                            {/* Close Button */}
-                            <button
-                                onClick={() => setShowModal(false)}
-                                aria-label="Tutup"
-                                className="absolute top-3 right-3 w-[44px] h-[44px] flex items-center justify-center rounded-full bg-white/80 dark:bg-black/50 backdrop-blur-sm text-gray-900 dark:text-white font-bold shadow-sm transition-transform active:scale-95 z-10"
-                            >
-                                ✕
-                            </button>
                         </div>
 
                         {/* Content Area */}
@@ -227,11 +231,11 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
                             {/* Title & Price */}
                             <div className="flex flex-col gap-3 mb-6">
                                 <h2 id="modal-title" className="text-[24px] sm:text-[28px] font-bold text-gray-900 dark:text-gray-100 leading-tight">
-                                    <Highlight text={item.name} tokens={searchTokens} />
+                                    <Highlight text={title} tokens={searchTokens} />
                                 </h2>
                                 <div className="flex flex-wrap items-center gap-2">
                                     {modalHasPrice ? (
-                                        <span className="inline-flex w-auto rounded-xl bg-orange-50 dark:bg-orange-500/10 px-3 py-1.5 text-sm font-bold text-orange-600 dark:text-orange-400">
+                                        <span className="text-[20px] font-black tracking-tight text-gray-900 dark:text-gray-100">
                                             Rp {modalPriceNumber.toLocaleString("id-ID")}
                                         </span>
                                     ) : (
@@ -241,7 +245,6 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
                                     )}
                                     {item.isNew && (
                                         <span className="inline-flex items-center gap-1.5 rounded-xl bg-gray-900 dark:bg-white px-2.5 py-1.5 text-[10px] font-black uppercase tracking-[0.12em] text-white dark:text-gray-900">
-                                            <span className="w-1.5 h-1.5 rounded-full bg-primary" />
                                             Menu Baru
                                         </span>
                                     )}
@@ -277,9 +280,9 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
                             {/* Description */}
                             {item.description ? (
                                 <div className="mb-2">
-                                    {descTag && (
-                                        <span className="inline-block mb-2 px-2.5 py-1 rounded-lg bg-primary/10 dark:bg-primary/15 text-primary dark:text-orange-400 text-xs font-black uppercase tracking-wide">
-                                            {descTag}
+                                    {details && (
+                                        <span className="block mb-1.5 text-[15px] font-bold text-gray-900 dark:text-gray-100">
+                                            {details}
                                         </span>
                                     )}
                                     <p className="text-[16px] leading-[1.6] text-gray-600 dark:text-gray-400 break-words">
@@ -300,7 +303,7 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
                         style={{ padding: '16px', paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
                     >
                         <button
-                            onClick={() => setShowModal(false)}
+                            onClick={closeModal}
                             className="w-full h-[56px] rounded-[16px] bg-gray-900 dark:bg-white dark:text-gray-900 text-white font-bold text-base transition-transform active:scale-[0.98]"
                         >
                             Tutup
@@ -311,12 +314,31 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
         </>
     );
 
+    // Satu penanda saja per kartu supaya fotonya tidak tertutup.
+    const topSeller = isTopSeller(item);
+    const showBadge = topSeller || (item.isNew && !item.isSoldOut);
+
+    // Seluruh kartu adalah tombolnya; tidak ada tombol "Detail" terpisah.
+    const cardProps = item.isSoldOut
+        ? {}
+        : {
+            role: "button",
+            tabIndex: 0,
+            onClick: openModal,
+            onKeyDown: (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openModal();
+                }
+            },
+        };
+
     return (
         <>
             {isGrid ? (
                 /* ═══ MENU ITEM GRID CARD ═══ */
                 <div
-                    onClick={() => !item.isSoldOut && setShowModal(true)}
+                    {...cardProps}
                     onPointerEnter={prefetchDetail}
                     onPointerDown={prefetchDetail}
                     /* h-full: kartu harus mengisi tinggi baris grid, kalau tidak
@@ -353,7 +375,7 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
                                 <span className="text-3xl opacity-20">🍽️</span>
                             </div>
                         )}
-                        {item.isNew && !item.isSoldOut && <NewBadge />}
+                        {showBadge && <CardBadge topSeller={topSeller} />}
                         {item.isSoldOut && (
                             <div className="absolute inset-0 bg-white/50 dark:bg-black/50 backdrop-blur-[2px] flex items-center justify-center">
                                 <span className="bg-gray-900 dark:bg-white dark:text-gray-900 text-white text-[10px] font-black px-3 py-1.5 rounded-lg uppercase tracking-widest">
@@ -364,52 +386,47 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
                     </div>
 
                     {/* CONTENT */}
-                    <div className="p-3.5 flex flex-col flex-1 justify-between gap-3">
+                    <div className="p-3 flex flex-col flex-1 justify-between gap-2">
                         <div>
-                            <h3 className="text-[13px] sm:text-[14px] font-extrabold text-gray-900 dark:text-gray-100 leading-snug line-clamp-2">
-                                <Highlight text={item.name} tokens={searchTokens} />
+                            <h3 className="text-[14px] font-extrabold text-gray-900 dark:text-gray-100 leading-snug line-clamp-2">
+                                <Highlight text={title} tokens={searchTokens} />
                             </h3>
+                            {(details || summary) && (
+                                <p className="mt-0.5 text-[12px] font-medium text-gray-600 dark:text-gray-400 leading-snug line-clamp-2">
+                                    {details || summary}
+                                </p>
+                            )}
                         </div>
 
-                        <div className="flex flex-col gap-2.5">
+                        <div className="flex flex-col items-start gap-1">
                             {cardHasPrice ? (
-                                <div className="flex items-baseline gap-0.5">
+                                <div className="flex flex-wrap items-baseline gap-x-1">
                                     {hasVariants && (
-                                        <span className="text-[9px] font-bold text-gray-400 dark:text-gray-500 mr-0.5">Mulai</span>
+                                        <span className="text-[12px] font-medium text-gray-500 dark:text-gray-400">Mulai</span>
                                     )}
-                                    <span className="text-[11px] font-bold text-gray-800 dark:text-gray-300">Rp</span>
-                                    <span className="text-[14px] sm:text-[15px] font-black text-gray-900 dark:text-gray-100 tracking-tight">
-                                        {cardPriceNumber.toLocaleString("id-ID")}
+                                    <span className="text-[16px] font-black text-gray-900 dark:text-gray-100 tracking-tight">
+                                        Rp {cardPriceNumber.toLocaleString("id-ID")}
                                     </span>
                                     {unit && (
-                                        <span className="text-[9px] uppercase tracking-wider text-gray-400 dark:text-gray-500 font-bold ml-1">/{unit}</span>
+                                        <span className="text-[12px] text-gray-500 dark:text-gray-400 font-medium">/{unit}</span>
                                     )}
                                 </div>
                             ) : (
-                                <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-gray-400 dark:text-gray-500">
+                                <span className="text-[12px] font-bold text-gray-500 dark:text-gray-400">
                                     Tanya Barista
                                 </span>
                             )}
-
-                            {!item.isSoldOut ? (
-                                <button className="w-full bg-[#34A853] hover:bg-[#2e9649] text-white text-[12px] font-bold py-2 rounded-xl transition-all duration-200 hover:scale-105 active:scale-95 shadow-sm">
-                                    Detail
-                                </button>
-                            ) : (
-                                <button disabled className="w-full bg-gray-100 dark:bg-white/5 text-gray-400 dark:text-gray-600 text-[12px] font-bold py-2 rounded-xl">
-                                    Habis
-                                </button>
-                            )}
+                            {!item.isSoldOut && <DetailHint />}
                         </div>
                     </div>
                 </div>
             ) : (
                 /* ═══ MENU ITEM LIST CARD ═══ */
                 <div
-                    onClick={() => !item.isSoldOut && setShowModal(true)}
+                    {...cardProps}
                     onPointerEnter={prefetchDetail}
                     onPointerDown={prefetchDetail}
-                    className={`relative flex gap-4 p-4 my-2 bg-white dark:bg-white/[0.03] rounded-[1.4rem]
+                    className={`relative flex gap-3 p-3 h-full bg-white dark:bg-white/[0.03] rounded-2xl
                                 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-gray-100/60 dark:border-white/10
                                 group transition-all duration-300 ease-out
                                 ${!item.isSoldOut
@@ -443,7 +460,7 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
                                 <span className="text-2xl opacity-20">🍽️</span>
                             </div>
                         )}
-                        {item.isNew && !item.isSoldOut && <NewBadge compact />}
+                        {showBadge && <CardBadge topSeller={topSeller} />}
                         {item.isSoldOut && (
                             <div className="absolute inset-0 bg-white/60 dark:bg-black/50 flex items-center justify-center">
                                 <span className="bg-gray-900 dark:bg-white dark:text-gray-900 text-white text-[9px] font-black px-2.5 py-1 rounded-lg uppercase tracking-wider">
@@ -454,46 +471,41 @@ export default function MenuItem({ item, isGrid = true, searchTokens = [], prior
                     </div>
 
                     {/* CONTENT */}
-                    <div className="flex-1 min-w-0 py-0.5 flex flex-col justify-between">
+                    <div className="flex-1 min-w-0 flex flex-col justify-between gap-1">
                         <div>
-                            <h3 className="text-[15px] font-extrabold text-gray-900 dark:text-gray-100 leading-snug mb-0.5 truncate">
-                                <Highlight text={item.name} tokens={searchTokens} />
+                            <h3 className="text-[15px] font-extrabold text-gray-900 dark:text-gray-100 leading-snug line-clamp-2">
+                                <Highlight text={title} tokens={searchTokens} />
                             </h3>
-                            {item.description && (
-                                <p className="text-[12px] text-gray-400 dark:text-gray-500 line-clamp-2 leading-relaxed">
-                                    {descTag && (
-                                        <span className="font-bold text-gray-600 dark:text-gray-300">{descTag} · </span>
-                                    )}
-                                    {descMain}
+                            {details && (
+                                <p className="text-[13px] font-semibold text-gray-600 dark:text-gray-300 leading-snug line-clamp-2">
+                                    {details}
+                                </p>
+                            )}
+                            {summary && (
+                                <p className="text-[12px] text-gray-500 dark:text-gray-400 leading-snug truncate">
+                                    {summary}
                                 </p>
                             )}
                         </div>
-                        <div className="flex items-center justify-between mt-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2">
                             {cardHasPrice ? (
-                                <div className="flex items-baseline gap-0.5">
+                                <div className="flex items-baseline gap-1">
                                     {hasVariants && (
-                                        <span className="text-[9px] font-bold text-gray-400 dark:text-gray-500 mr-0.5">Mulai</span>
+                                        <span className="text-[12px] font-medium text-gray-500 dark:text-gray-400">Mulai</span>
                                     )}
-                                    <span className="text-[11px] font-bold text-gray-900 dark:text-gray-300">Rp</span>
                                     <span className="text-[16px] font-black text-gray-900 dark:text-gray-100 tracking-tight">
-                                        {cardPriceNumber.toLocaleString("id-ID")}
+                                        Rp {cardPriceNumber.toLocaleString("id-ID")}
                                     </span>
                                     {unit && (
-                                        <span className="text-[9px] uppercase tracking-wider text-gray-400 dark:text-gray-500 font-bold ml-1">/{unit}</span>
+                                        <span className="text-[12px] text-gray-500 dark:text-gray-400 font-medium">/{unit}</span>
                                     )}
                                 </div>
                             ) : (
-                                <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-gray-400 dark:text-gray-500">
+                                <span className="text-[12px] font-bold text-gray-500 dark:text-gray-400">
                                     Segera
                                 </span>
                             )}
-                            {!item.isSoldOut && (
-                                <div className="w-7 h-7 rounded-full bg-orange-100 dark:bg-orange-500/15 flex items-center justify-center group-hover:bg-orange-500 group-hover:scale-110 transition-all duration-300">
-                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="text-orange-500 group-hover:text-white transition-colors">
-                                        <path d="M5 12h14M12 5l7 7-7 7"/>
-                                    </svg>
-                                </div>
-                            )}
+                            {!item.isSoldOut && <DetailHint />}
                         </div>
                     </div>
                 </div>

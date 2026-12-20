@@ -1,0 +1,28 @@
+rules_version = '2';
+
+// Aplikasi ini TIDAK pakai Firebase Authentication sungguhan — login owner/staff
+// cuma menyimpan { role } di localStorage browser (lihat LoginForm.js), jadi
+// request.auth selalu null untuk setiap panggilan Firestore, baik dari halaman
+// menu publik maupun dari dashboard. Rules "if request.auth != null" akan
+// menolak SEMUANYA di app ini.
+//
+// Satu-satunya koleksi yang benar-benar dipakai lewat client SDK adalah "menus"
+// (halaman menu publik + MenuManager di dashboard). Rules di bawah sengaja
+// dibuat terbuka TANPA tanggal kedaluwarsa — meniru perilaku default "test
+// mode" Firebase, tapi tanpa jebakan auto-expire 30 hari yang menyebabkan
+// error "Missing or insufficient permissions" muncul tiba-tiba tanpa ada
+// perubahan kode.
+//
+// CATATAN KEAMANAN: karena tidak ada auth nyata, siapa pun yang tahu Firebase
+// config publik (yang memang ada di client bundle) bisa menulis langsung ke
+// koleksi "menus" lewat devtools/console. Untuk membatasi ini butuh integrasi
+// Firebase Authentication sungguhan di LoginForm.js + rules berbasis
+// request.auth — belum dikerjakan di sini, hanya memulihkan akses seperti
+// semula.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /menus/{cafeId} {
+      allow read, write: if true;
+    }
+  }
+}

@@ -24,6 +24,7 @@ const createEmptyItem = () => ({
   description: "",
   image: "",
   isNew: false,
+  isBestSeller: false,
   hasVariants: false,
   variants: [{ label: "", price: "" }, { label: "", price: "" }],
 });
@@ -63,6 +64,14 @@ export default function MenuManager() {
     new Set(items.map((item) => item.category).filter(Boolean)),
   );
 
+  // Varian dan "Tidak Ada Kategori" hanya ditawarkan ke restoran yang memang
+  // memakainya (atau yang menunya masih kosong). Restoran lain mendapat form
+  // sederhana: satu harga, kategori wajib.
+  const allowVariants =
+    items.length === 0 || items.some((item) => getItemVariants(item).length > 0);
+  const allowNoCategory =
+    items.length === 0 || items.some((item) => !item.category);
+
   const handleImageError = (id) => {
     setImageErrors((prev) => ({ ...prev, [id]: true }));
   };
@@ -90,7 +99,8 @@ export default function MenuManager() {
       doc(db, "menus", CAFE_ID),
       (doc) => {
         if (doc.exists()) {
-          setItems(doc.data().items || []);
+          const data = doc.data();
+          setItems(Array.isArray(data.items) ? data.items : []);
         } else {
           setItems([]);
         }
@@ -139,12 +149,15 @@ export default function MenuManager() {
       description: newItem.description,
       image: newItem.image,
       isNew: !!newItem.isNew,
+      isBestSeller: !!newItem.isBestSeller,
     };
 
     try {
       const docRef = doc(db, "menus", CAFE_ID);
       const docSnap = await getDoc(docRef);
-      const currentItems = docSnap.exists() ? docSnap.data().items || [] : [];
+      const currentItems = docSnap.exists() && Array.isArray(docSnap.data().items)
+        ? docSnap.data().items
+        : [];
 
       let updatedItems;
 
@@ -199,7 +212,8 @@ export default function MenuManager() {
       const docSnap = await getDoc(docRef);
 
       if (docSnap.exists()) {
-        const currentItems = docSnap.data().items || [];
+        const itemsField = docSnap.data().items;
+        const currentItems = Array.isArray(itemsField) ? itemsField : [];
         // Update just the specific item
         const updatedItems = currentItems.map((i) => {
           if (i.id === item.id) {
@@ -429,21 +443,23 @@ export default function MenuManager() {
             </div>
 
             {/* Toggle: produk polos vs produk dengan pilihan (varian) */}
-            <label className="flex items-center gap-3 p-3.5 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 cursor-pointer hover:border-primary/40 transition-colors">
-              <input
-                type="checkbox"
-                checked={!!newItem.hasVariants}
-                onChange={(e) => setNewItem({ ...newItem, hasVariants: e.target.checked })}
-                className="w-4 h-4 accent-primary cursor-pointer"
-              />
-              <span className="flex-1">
-                <span className="block text-sm font-bold text-gray-900 dark:text-gray-100">Produk punya pilihan (varian)</span>
-                <span className="block text-xs text-gray-400 dark:text-gray-500 mt-0.5">
-                  Misal Frozen/Goreng atau Isi 3/Isi 5, masing-masing harga beda
+            {allowVariants && (
+              <label className="flex items-center gap-3 p-3.5 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 cursor-pointer hover:border-primary/40 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={!!newItem.hasVariants}
+                  onChange={(e) => setNewItem({ ...newItem, hasVariants: e.target.checked })}
+                  className="w-4 h-4 accent-primary cursor-pointer"
+                />
+                <span className="flex-1">
+                  <span className="block text-sm font-bold text-gray-900 dark:text-gray-100">Produk punya pilihan (varian)</span>
+                  <span className="block text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+                    Misal Frozen/Goreng atau Isi 3/Isi 5, masing-masing harga beda
+                  </span>
                 </span>
-              </span>
-              <span className="text-lg">🧩</span>
-            </label>
+                <span className="text-lg">🧩</span>
+              </label>
+            )}
 
             {/* Price + Category */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -467,7 +483,7 @@ export default function MenuManager() {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1.5">
-                  Kategori <span className="text-red-400">*</span>
+                  Kategori{!allowNoCategory && <span className="text-red-400"> *</span>}
                 </label>
                 {showNewCategoryInput ? (
                   <div className="flex gap-2">
@@ -495,14 +511,18 @@ export default function MenuManager() {
                   </div>
                 ) : (
                   <div className="relative">
-                    <input
-                      type="text"
-                      required={!showNewCategoryInput}
-                      value={newItem.category}
-                      className="sr-only"
-                      onChange={() => {}}
-                      tabIndex={-1}
-                    />
+                    {/* Dropdown-nya bukan <select>, jadi validasi "wajib diisi"
+                        dititipkan ke input tersembunyi ini. */}
+                    {!allowNoCategory && (
+                      <input
+                        type="text"
+                        required
+                        value={newItem.category}
+                        className="sr-only"
+                        onChange={() => {}}
+                        tabIndex={-1}
+                      />
+                    )}
                     <div
                       onClick={() => setIsCategoryDropdownOpen(!isCategoryDropdownOpen)}
                       className={`w-full px-4 py-3 bg-white dark:bg-white/5 border rounded-xl
@@ -510,7 +530,7 @@ export default function MenuManager() {
                                  ${isCategoryDropdownOpen ? "border-primary/50 ring-2 ring-primary/10" : "border-gray-200 dark:border-white/10 hover:border-gray-300 dark:hover:border-white/20"}`}
                     >
                       <span className={`block truncate pr-4 ${newItem.category ? "text-gray-900 dark:text-gray-100" : "text-gray-400 dark:text-gray-500"}`}>
-                        {newItem.category || "Pilih Kategori"}
+                        {newItem.category || (allowNoCategory ? "Tidak Ada Kategori" : "Pilih Kategori")}
                       </span>
                       <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" fill="currentColor" viewBox="0 0 292.4 292.4"
                         className={`flex-shrink-0 text-gray-400 dark:text-gray-500 transition-transform duration-200 ${isCategoryDropdownOpen ? "rotate-180" : ""}`}>
@@ -522,6 +542,17 @@ export default function MenuManager() {
                       <>
                         <div className="fixed inset-0 z-10" onClick={() => setIsCategoryDropdownOpen(false)} />
                         <div className="absolute z-20 w-full mt-1.5 bg-white dark:bg-[#1c1c1c] border border-gray-100 dark:border-white/10 rounded-xl shadow-2xl max-h-52 overflow-y-auto">
+                          {allowNoCategory && (
+                            <div
+                              onClick={() => {
+                                setNewItem({ ...newItem, category: "" });
+                                setIsCategoryDropdownOpen(false);
+                              }}
+                              className="px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 cursor-pointer text-sm text-gray-500 dark:text-gray-400 italic font-medium transition-colors border-b border-gray-50/80 dark:border-white/5"
+                            >
+                              Tidak Ada Kategori
+                            </div>
+                          )}
                           {availableCategories.map((cat) => (
                             <div
                               key={cat}
@@ -674,6 +705,22 @@ export default function MenuManager() {
               <span className="text-lg">✨</span>
             </label>
 
+            <label className="flex items-center gap-3 p-3.5 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 cursor-pointer hover:border-primary/40 transition-colors">
+              <input
+                type="checkbox"
+                checked={!!newItem.isBestSeller}
+                onChange={(e) => setNewItem({ ...newItem, isBestSeller: e.target.checked })}
+                className="w-4 h-4 accent-primary cursor-pointer"
+              />
+              <span className="flex-1">
+                <span className="block text-sm font-bold text-gray-900 dark:text-gray-100">Tandai sebagai terlaris</span>
+                <span className="block text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+                  Muncul badge &ldquo;Terlaris&rdquo; dan tampil pertama di kategorinya. Sebaiknya 3&ndash;5 menu saja
+                </span>
+              </span>
+              <span className="text-lg">⭐</span>
+            </label>
+
             {/* Action Buttons */}
             <div className="flex gap-3 pt-1">
               <button
@@ -770,6 +817,11 @@ export default function MenuManager() {
                         BARU
                       </span>
                     )}
+                    {item.isBestSeller && !item.isSoldOut && (
+                      <span className="ml-1.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-500/15 px-1.5 py-0.5 rounded-md align-middle">
+                        TERLARIS
+                      </span>
+                    )}
                     {item.isSoldOut && (
                       <span className="ml-1.5 text-[10px] font-bold text-red-500 bg-red-50 px-1.5 py-0.5 rounded-md align-middle">
                         HABIS
@@ -831,6 +883,7 @@ export default function MenuManager() {
                         description: item.description || "",
                         image: item.image || "",
                         isNew: !!item.isNew,
+                        isBestSeller: !!item.isBestSeller,
                         hasVariants: editingHasVariants,
                         variants: editingHasVariants
                           ? itemVariants.map((v) => ({ label: v.label, price: v.price }))

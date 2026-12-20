@@ -12,6 +12,7 @@ module.exports = {
                 foreground: "var(--foreground)",
                 primary: "var(--primary)",
                 secondary: "var(--secondary)",
+                brand: "var(--brand)",
             },
             fontFamily: {
                 sans: ["var(--font-jakarta)", "system-ui", "sans-serif"],
@@ -34,15 +35,14 @@ module.exports = {
                     "0%": { backgroundPosition: "-400px 0" },
                     "100%": { backgroundPosition: "400px 0" },
                 },
+                iconIn: {
+                    "0%": { transform: "rotate(-90deg) scale(0.5)", opacity: "0" },
+                    "100%": { transform: "rotate(0) scale(1)", opacity: "1" },
+                },
                 popIn: {
                     "0%": { transform: "scale(0.85)", opacity: "0" },
                     "60%": { transform: "scale(1.05)", opacity: "1" },
                     "100%": { transform: "scale(1)" },
-                },
-                pulseRing: {
-                    "0%": { boxShadow: "0 0 0 0 rgba(255,87,34,0.45)" },
-                    "70%": { boxShadow: "0 0 0 12px rgba(255,87,34,0)" },
-                    "100%": { boxShadow: "0 0 0 0 rgba(255,87,34,0)" },
                 },
             },
             animation: {
@@ -50,8 +50,8 @@ module.exports = {
                 slideUp: "slideUp 0.35s cubic-bezier(0.16,1,0.3,1)",
                 scaleIn: "scaleIn 0.3s cubic-bezier(0.16,1,0.3,1)",
                 shimmer: "shimmer 1.6s infinite linear",
+                iconIn: "iconIn 0.45s cubic-bezier(0.16,1,0.3,1)",
                 popIn: "popIn 0.4s cubic-bezier(0.16,1,0.3,1)",
-                pulseRing: "pulseRing 2.2s cubic-bezier(0.4,0,0.6,1) infinite",
             },
         },
     },

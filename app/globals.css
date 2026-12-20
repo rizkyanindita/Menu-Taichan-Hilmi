@@ -24,3 +24,47 @@ body {
   transition: background-color 0.3s ease, color 0.3s ease;
 }
 
+/* Kartu menu muncul halus saat masuk layar. Digerakkan posisi gulir oleh CSS,
+   bukan JavaScript, supaya tetap ringan; browser lama cukup sekali di awal. */
+@keyframes cardReveal {
+  from { opacity: 0.2; transform: translateY(24px); }
+}
+
+.card-reveal {
+  animation: cardReveal 0.35s ease-out backwards;
+}
+
+@supports (animation-timeline: view()) {
+  .card-reveal {
+    animation: cardReveal linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 60%;
+  }
+}
+
+/* Ganti tema: lingkaran tema baru digambar di ThemeToggle.js. Transisi warna
+   tiap elemen dimatikan sebentar supaya tidak beradu dengan lingkarannya. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+.theme-switching *,
+.theme-switching body {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .card-reveal {
+    animation: none !important;
+  }
+}

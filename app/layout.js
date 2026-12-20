@@ -31,9 +31,11 @@ export default function RootLayout({ children }) {
                     menu pertama benar-benar dirender. */}
                 <link rel="preconnect" href="https://lh3.googleusercontent.com" crossOrigin="anonymous" />
                 <link rel="dns-prefetch" href="https://lh3.googleusercontent.com" />
+                {/* Selalu mulai dari mode terang, apa pun setelan HP-nya; gelap hanya
+                    kalau pengunjung pernah memilihnya sendiri. */}
                 <script
                     dangerouslySetInnerHTML={{
-                        __html: `(function(){try{var t=localStorage.getItem('theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.classList.add('dark')}}catch(e){}})()`,
+                        __html: `(function(){try{var t=localStorage.getItem('theme');if(t==='dark'){document.documentElement.classList.add('dark')}}catch(e){}})()`,
                     }}
                 />
             </head>
@@ -59,11 +61,9 @@ export default function RootLayout({ children }) {
                         }}
                     />
 
-                    {/* Padding bawah besar: tombol "Buka semua menu" melayang di
-                        pojok kanan bawah dan tidak boleh menutupi CTA di sini. */}
                     <div
                         className="relative px-4 pt-10 text-center"
-                        style={{ paddingBottom: "max(6rem, calc(env(safe-area-inset-bottom) + 5rem))" }}
+                        style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 2.5rem)" }}
                     >
                         <div className="max-w-sm mx-auto">
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-white/5 border border-gray-200/70 dark:border-white/10 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400 shadow-sm">

@@ -8,6 +8,9 @@ const withPWA = require("next-pwa")({
 
 const nextConfig = {
   reactStrictMode: true,
+  // Hanya untuk `next dev`: izinkan membuka situs dari HP lewat IP Wi-Fi lokal.
+  // Tanpa ini Next memblokir JS-nya, jadi foto kosong dan kartu tidak bisa diklik.
+  allowedDevOrigins: ["192.168.*.*"],
   images: {
     remotePatterns: [
       {

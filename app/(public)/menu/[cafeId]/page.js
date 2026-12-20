@@ -12,7 +12,10 @@ async function getMenu(cafeId) {
       const data = docSnap.data();
       return {
         success: true,
-        items: data.items || [],
+        // Firestore kadang menyimpan menu kosong sebagai map ({}) bukan
+        // array ([]) — mis. dihapus manual lewat console. "|| []" tidak
+        // menangkap itu karena {} tetap truthy, jadi cek tipe eksplisit.
+        items: Array.isArray(data.items) ? data.items : [],
         name: data.name || "Menu",
       };
     } else {

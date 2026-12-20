@@ -7,38 +7,38 @@ import { db } from "@/lib/firebase";
 import { doc, onSnapshot } from "firebase/firestore";
 import { searchMenuItems, tokenize } from "@/lib/menuSearch";
 import NextImage from "next/image";
-import MenuItem from "./MenuItem";
+import MenuItem, { isTopSeller } from "./MenuItem";
 import { driveImageUrl } from "@/lib/driveImage";
 import PromoBanner from "./PromoBanner";
-
-
-const categoryIcon = (name = "") => {
-  const n = name.toLowerCase();
-  // Minuman dicek paling awal: kategori seperti "Minuman Dingin" harus tetap
-  // dapat 🥤 walau kata lain di bawah ikut cocok.
-  if (n.includes("kopi") || n.includes("coffee")) return "☕";
-  if (n.includes("minum") || n.includes("drink") || n.includes("beverage")) return "🥤";
-  if (n.includes("bakar")) return "🔥";
-  if (n.includes("goreng")) return "🍗";
-  if (n.includes("tambah")) return "➕";
-  if (n.includes("besar")) return "🍱";
-  if (n.includes("katsu") || n.includes("ayam") || n.includes("chicken")) return "🍤";
-  if (n.includes("snack")) return "🍟";
-  if (n.includes("paket") || n.includes("hemat")) return "💰";
-  if (n.includes("sambal") || n.includes("pocil") || n.includes("sensasi")) return "🌶️";
-  return "🍽️";
-};
+import CategoryTabs from "./CategoryTabs";
+import ThemeToggle from "@/components/ThemeToggle";
+import { useBackClose } from "@/lib/useBackClose";
 
 /* Jumlah kategori yang langsung ditampilkan. Sisanya disembunyikan di balik
-   "+N lainnya" supaya blok kategori tidak pernah lebih dari ~2 baris. */
-const VISIBLE_CATEGORIES = 7;
+   "+N lainnya" supaya makanan pertama sudah terlihat di layar pertama HP. */
+const VISIBLE_CATEGORIES = 4;
 
-// Slot yang terlihat itu terbatas, jadi isinya diprioritaskan:
-// minuman selalu dapat slot (kategori yang paling sering dicari sendiri),
-// sedangkan kategori pelengkap ("Tambahan", topping, extra) didorong ke
-// overflow — orang jarang membuka menu untuk mencari itu duluan.
-const PINNED_CATEGORY = /minum|drink|beverage|kopi|coffee/;
+// Slot yang terlihat itu terbatas, jadi isinya diprioritaskan: paket hemat dan
+// minuman selalu dapat slot, sedangkan kategori pelengkap ("Tambahan", topping,
+// extra) didorong ke overflow — orang jarang membuka menu untuk mencari itu duluan.
+const PINNED_CATEGORIES = [/paket|hemat/, /minum|drink|beverage|kopi|coffee/];
 const DEMOTED_CATEGORY = /tambah|extra|topping|add\s?on|pelengkap/;
+
+// Kategori menu baru selalu tampil paling atas, di mana pun posisinya di database.
+const NEW_CATEGORY = /^(new menu|menu baru|new|baru)$/i;
+const isNewCategory = (category) => NEW_CATEGORY.test(String(category).trim());
+
+// Kunci semu buat item tanpa `category` (mis. dari opsi "Tidak Ada Kategori" di
+// dashboard) — dipakai supaya mereka tetap punya section sendiri saat filter
+// "Semua" dipilih, alih-alih hilang karena tidak match kategori manapun.
+const UNCATEGORIZED = "__uncategorized__";
+
+// Kunci semu untuk tab "Baru".
+const NEW = "__new__";
+
+// Tinggi bar cari + tab kategori yang menempel: judul section harus berhenti
+// tepat di bawahnya, bukan tertutup.
+const STICKY_HEIGHT = 120;
 
 const SearchIcon = (props) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
@@ -74,77 +74,70 @@ const ListIcon = (props) => (
   </svg>
 );
 
-// Sebelumnya satu tombol dengan SATU ikon yang berganti makna (menampilkan
-// tampilan TUJUAN, bukan tampilan aktif) — pengguna harus menerka dulu, dan
-// title="..." (tooltip hover) sama sekali tidak berguna di layar sentuh, yang
-// notabene 100% traffic menu QR ini. Grid/list adalah salah satu dari sedikit
-// kasus di mana ikon-tanpa-teks aman dipakai — TAPI hanya kalau kedua opsi
-// ditampilkan sekaligus dalam satu segmented control dengan status aktif yang
-// jelas, bukan satu ikon yang berganti-ganti. (ref: NN/G icon usability —
-// hindari label hover-only; pola grid/list toggle umum di Drive/Airbnb/Trello.)
-// withLabel: dua ikon berdampingan ternyata masih tidak cukup untuk pengguna
-// yang benar-benar belum pernah melihat ikon grid/list — feedback lapangan dari
-// pelanggan awam. Sesuai prinsip yang sama (NN/G: ikon butuh teks kecuali
-// maknanya universal), begitu terbukti TIDAK universal untuk audiens ini,
-// solusinya adalah teks, bukan ikon yang lebih besar. Dipasang hanya di
-// kemunculan PERTAMA (header dekat "KATEGORI", sebelum pengguna sempat
-// scroll) supaya pola belajarnya benar: lihat kata "Kotak"/"List" sekali di
-// sana, lalu ikon-saja di bar sticky (setelah scroll) tinggal mengingatkan.
-const LayoutToggle = ({ isGrid, onToggle, className = "", withLabel = false }) => {
-  const activeCls = "bg-white dark:bg-white/10 text-gray-900 dark:text-white shadow-sm";
-  const inactiveCls = "text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300";
-  const segmentCls = withLabel ? "px-3 gap-1.5" : "flex-1";
+// Kedua opsi tampil sekaligus DENGAN teks: ikon grid/list saja terbukti tidak
+// dikenali pelanggan awam, dan tooltip hover tidak ada gunanya di layar sentuh.
+const LayoutToggle = ({ isGrid, onToggle }) => {
+  const segment = (active) =>
+    `relative h-full px-2.5 inline-flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors duration-200 ${active
+      ? "text-gray-900 dark:text-white"
+      : "text-gray-500 dark:text-gray-400"}`;
   return (
     <div
       role="group"
       aria-label="Tampilan menu"
-      className={`inline-flex items-center gap-0.5 rounded-xl bg-gray-100/80 dark:bg-white/5 border border-gray-200/70 dark:border-white/10 p-1 ${className}`}
+      className="relative grid grid-cols-2 shrink-0 items-center h-11 rounded-xl bg-gray-100 dark:bg-white/5 border border-gray-200/70 dark:border-white/10 p-0.5"
     >
-      <button
-        type="button"
-        onClick={() => !isGrid && onToggle()}
-        aria-pressed={isGrid}
-        aria-label="Tampilan kotak"
-        className={`h-full flex items-center justify-center rounded-lg transition-colors ${segmentCls} ${isGrid ? activeCls : inactiveCls}`}
-      >
+      <span
+        aria-hidden="true"
+        className={`absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-[10px] bg-white dark:bg-white/10 shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${isGrid ? "" : "translate-x-full"}`}
+      />
+      <button type="button" onClick={() => !isGrid && onToggle()} aria-pressed={isGrid} className={segment(isGrid)}>
         <GridIcon />
-        {withLabel && <span className="text-[12px] font-bold">Kotak</span>}
+        Kotak
       </button>
-      <button
-        type="button"
-        onClick={() => isGrid && onToggle()}
-        aria-pressed={!isGrid}
-        aria-label="Tampilan list"
-        className={`h-full flex items-center justify-center rounded-lg transition-colors ${segmentCls} ${!isGrid ? activeCls : inactiveCls}`}
-      >
+      <button type="button" onClick={() => isGrid && onToggle()} aria-pressed={!isGrid} className={segment(!isGrid)}>
         <ListIcon />
-        {withLabel && <span className="text-[12px] font-bold">List</span>}
+        List
       </button>
     </div>
   );
 };
 
+/* Judul section. `action` dipakai section pertama untuk menaruh toggle tampilan
+   tanpa memakan satu baris sendiri. */
+const SectionHeading = ({ title, action }) => (
+  <div className="flex items-center gap-2.5 mb-3 min-h-[44px]">
+    <h2 className="flex-1 min-w-0 text-[15px] font-black uppercase tracking-[0.08em] leading-tight text-gray-900 dark:text-gray-100">
+      {title}
+    </h2>
+    {action}
+  </div>
+);
+
 /* Chip kategori dipakai di dua tempat (blok utama & bottom sheet) — satu
    komponen supaya state aktif/hitungannya tidak pernah beda tampilan. */
-const CategoryChip = ({ label, icon, count, active, onClick, full = false }) => (
+const CategoryChip = ({ label, count, active, onClick, full = false, className = "" }) => (
   <button
     onClick={onClick}
     aria-pressed={active}
-    className={`h-10 px-3.5 rounded-xl text-[13px] font-bold inline-flex items-center gap-1.5 border transition-all duration-200 active:scale-95
-      ${full ? "w-full justify-start" : ""}
+    className={`h-11 px-3 rounded-xl text-[13px] font-bold inline-flex items-center gap-1.5 border transition-all duration-200 active:scale-95
+      ${full ? "w-full justify-start" : ""} ${className}
       ${active
-        ? "bg-gradient-to-r from-primary to-secondary text-white border-transparent shadow-md shadow-primary/25"
-        : "bg-white dark:bg-white/[0.04] text-gray-600 dark:text-gray-300 border-gray-200/70 dark:border-white/10 hover:border-primary/40 hover:text-gray-900 dark:hover:text-white"
+        ? "bg-brand text-white border-brand"
+        : "bg-white dark:bg-white/[0.04] text-gray-600 dark:text-gray-300 border-gray-200/70 dark:border-white/10 hover:border-gray-400 dark:hover:border-white/30 hover:text-gray-900 dark:hover:text-white"
       }`}
   >
-    <span className="text-[15px] leading-none">{icon}</span>
     <span className="capitalize truncate">{label}</span>
-    <span
-      className={`text-[10px] font-black tabular-nums px-1.5 py-0.5 rounded-md ${full ? "ml-auto" : ""}
-        ${active ? "bg-white/25 text-white" : "bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400"}`}
-    >
-      {count}
-    </span>
+    {/* Jumlah item hanya di sheet: di blok utama angkanya bikin chip melebar
+        dan menambah baris, padahal tidak membantu memilih. */}
+    {full && (
+      <span
+        className={`ml-auto text-[12px] font-bold tabular-nums px-1.5 py-0.5 rounded-md
+          ${active ? "bg-white/25 text-white" : "bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400"}`}
+      >
+        {count}
+      </span>
+    )}
   </button>
 );
 
@@ -153,31 +146,29 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
   const [loading, setLoading] = useState(
     !initialItems || initialItems.length === 0,
   );
-  const [selectedCategory, setSelectedCategory] = useState("ALL");
+  // Kategori tidak menyaring daftar, hanya melompat ke bagiannya — jadi pelanggan
+  // selalu bisa lanjut menggulir. Satu-satunya saringan adalah "Baru".
+  const [showNew, setShowNew] = useState(false);
+  const [activeSection, setActiveSection] = useState(null);
+  const [jump, setJump] = useState(null);
   const [query, setQuery] = useState("");
-  const [scrolled, setScrolled] = useState(false);
+  const [categoriesPassed, setCategoriesPassed] = useState(false);
   const [expandCategories, setExpandCategories] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetOpen, openSheet, closeSheet] = useBackClose();
   const [mounted, setMounted] = useState(false);
 
-  const heroSearchRef = useRef(null);
-  const stickySearchRef = useRef(null);
+  const searchRef = useRef(null);
+  const categoriesRef = useRef(null);
   const mainRef = useRef(null);
+  // Tab yang baru diketuk. Selama halaman meluncur ke sana, sorotan tidak ikut
+  // berkedip melewati semua kategori di antaranya.
+  const pickedRef = useRef(null);
 
   // Default tampilan kotak. .env hanya dipakai untuk menurunkannya ke list
   // (NEXT_PUBLIC_MENU_LAYOUT=0); nilai lain / tidak diset tetap kotak.
   const [isGrid, setIsGrid] = useState(process.env.NEXT_PUBLIC_MENU_LAYOUT !== "0");
 
   useEffect(() => { setMounted(true); }, []);
-
-  // Bar ringkas baru muncul setelah hero (beserta search field-nya) tergulung
-  // ke atas — sebelum itu, dua search field di layar cuma bikin bingung.
-  useEffect(() => {
-    const handleScroll = () => setScrolled(window.scrollY > 260);
-    handleScroll();
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
 
   /* ================= FIRESTORE ================= */
 
@@ -187,7 +178,8 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
       docRef,
       (docSnap) => {
         if (docSnap.exists()) {
-          setItems(docSnap.data().items || []);
+          const data = docSnap.data();
+          setItems(Array.isArray(data.items) ? data.items : []);
         }
         setLoading(false);
       },
@@ -211,15 +203,16 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
   );
 
   const handleQueryChange = (value) => {
+    // Mulai mencari dari tengah halaman: kembali ke atas supaya hasil pertama
+    // tepat di bawah kolom cari, bukan di luar layar.
+    if (!query.trim() && value.trim()) window.scrollTo(0, 0);
     setQuery(value);
-    // Pencarian selalu lintas kategori; kalau tidak, item yang jelas cocok bisa
-    // "hilang" hanya karena filter kategori masih aktif dari klik sebelumnya.
-    if (value.trim() && selectedCategory !== "ALL") setSelectedCategory("ALL");
+    if (value.trim()) setShowNew(false);
   };
 
   const clearQuery = () => {
     setQuery("");
-    (scrolled ? stickySearchRef : heroSearchRef).current?.focus();
+    searchRef.current?.focus();
   };
 
   const searchKeyDown = (e) => {
@@ -232,12 +225,18 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
   /* ================= CATEGORIES ================= */
 
   const allCategories = useMemo(
-    () => [...new Set(items.map((item) => item.category).filter(Boolean))],
+    () => [...new Set(items.map((item) => item.category).filter(Boolean))]
+      .sort((a, b) => Number(isNewCategory(b)) - Number(isNewCategory(a))),
     [items],
   );
   // Rilis baru dapat satu chip sendiri di depan — pengganti banner promo yang
   // biasanya menutupi menu. Chip-nya hilang sendiri begitu tidak ada item baru.
-  const newItems = useMemo(() => items.filter((item) => item.isNew), [items]);
+  // Kalau restoran sudah punya kategori menu baru sendiri, chip ini tidak perlu:
+  // dua tombol "baru" bersebelahan dengan isi berbeda cuma membingungkan.
+  const newItems = useMemo(
+    () => (allCategories.some(isNewCategory) ? [] : items.filter((item) => item.isNew)),
+    [items, allCategories],
+  );
 
   const categoryCounts = useMemo(() => {
     const counts = new Map();
@@ -247,42 +246,112 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
     return counts;
   }, [items]);
 
-  // Urutan chip: urutan asli menu dipertahankan, kecuali kategori pelengkap
-  // yang digeser ke belakang dan minuman yang ditarik masuk ke slot terlihat.
-  const orderedCategories = useMemo(() => {
-    const ordered = [...allCategories].sort(
+  // Urutan chip: urutan asli menu, kecuali kategori pelengkap yang digeser ke
+  // belakang.
+  const orderedCategories = useMemo(
+    () => [...allCategories].sort(
       (a, b) => Number(DEMOTED_CATEGORY.test(a.toLowerCase())) - Number(DEMOTED_CATEGORY.test(b.toLowerCase())),
-    );
-    const drinkIndex = ordered.findIndex((c) => PINNED_CATEGORY.test(c.toLowerCase()));
-    if (drinkIndex >= VISIBLE_CATEGORIES) {
-      const [drink] = ordered.splice(drinkIndex, 1);
-      ordered.splice(VISIBLE_CATEGORIES - 1, 0, drink);
-    }
-    return ordered;
-  }, [allCategories]);
+    ),
+    [allCategories],
+  );
 
-  const hiddenCount = Math.max(orderedCategories.length - VISIBLE_CATEGORIES, 0);
-  const visibleCategories =
-    expandCategories || hiddenCount === 0
-      ? orderedCategories
-      : orderedCategories.slice(0, VISIBLE_CATEGORIES);
+  const shortlist = useMemo(() => {
+    const pinned = PINNED_CATEGORIES
+      .map((pattern) => orderedCategories.find((c) => pattern.test(c.toLowerCase())))
+      .filter(Boolean);
+    const promoted = orderedCategories.filter(isNewCategory);
+    const rest = orderedCategories.filter((c) => !pinned.includes(c) && !promoted.includes(c));
+    const chosen = new Set([...promoted, ...pinned, ...rest.slice(0, Math.max(VISIBLE_CATEGORIES - pinned.length, 0))]);
+    return orderedCategories.filter((c) => chosen.has(c));
+  }, [orderedCategories]);
 
-  const pickCategory = (category) => {
-    setSelectedCategory(category);
-    setQuery("");
-    setSheetOpen(false);
-    // Kalau pilihan dibuat dari tengah halaman, lompat ke awal daftar —
-    // tanpa ini pengguna melihat layar kosong di bawah kategori yang pendek.
-    const listTop = Math.max((mainRef.current?.offsetTop || 0) - 76, 0);
-    if (window.scrollY > listTop) window.scrollTo({ top: listTop, behavior: "smooth" });
+  const hiddenCount = orderedCategories.length - shortlist.length;
+  const visibleCategories = expandCategories ? orderedCategories : shortlist;
+
+  const hasUncategorized = useMemo(() => items.some((item) => !item.category), [items]);
+  const displayCategories = useMemo(
+    () => [...allCategories, ...(hasUncategorized ? [UNCATEGORIZED] : [])],
+    [allCategories, hasUncategorized],
+  );
+
+  // Urutan tab = urutan section di halaman, supaya pil bergerak searah gulir.
+  const tabs = useMemo(
+    () => [
+      ...(newItems.length > 0 ? [{ id: NEW, label: "Baru" }] : []),
+      ...displayCategories.map((id) => ({ id, label: id === UNCATEGORIZED ? "Lainnya" : id })),
+    ],
+    [newItems.length, displayCategories],
+  );
+  const activeTab = showNew ? NEW : activeSection;
+
+  /* ================= LOMPAT & IKUTI KATEGORI ================= */
+
+  // `target`: nama kategori, NEW, atau null untuk kembali ke atas.
+  const pickCategory = (target) => {
+    const go = () => {
+      setQuery("");
+      setShowNew(target === NEW);
+      setJump({ target });
+    };
+    if (sheetOpen) closeSheet(go);
+    else go();
   };
 
-  const filteredItems =
-    selectedCategory === "ALL"
-      ? items
-      : items.filter((item) => item.category === selectedCategory);
-  const displayCategories =
-    selectedCategory === "ALL" ? allCategories : [selectedCategory];
+  // Lewat effect karena section tujuan mungkin baru dirender setelah keluar dari
+  // tampilan "Baru".
+  useEffect(() => {
+    if (!jump) return;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    const section = jump.target
+      && [...mainRef.current.querySelectorAll("[data-category]")].find((el) => el.dataset.category === jump.target);
+    if (!section) {
+      pickedRef.current = null;
+      window.scrollTo({ top: 0, behavior });
+      return;
+    }
+    pickedRef.current = jump.target;
+    if (jump.target !== NEW) setActiveSection(jump.target);
+    section.scrollIntoView({ block: "start", behavior });
+  }, [jump]);
+
+  // Begitu pelanggan menggulir sendiri, sorotan kembali mengikuti layar.
+  useEffect(() => {
+    const release = () => { pickedRef.current = null; };
+    const events = ["wheel", "touchstart", "pointerdown", "keydown"];
+    events.forEach((name) => window.addEventListener(name, release, { passive: true }));
+    return () => events.forEach((name) => window.removeEventListener(name, release));
+  }, []);
+
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      // Tab muncul tepat saat blok kategori di atas mulai tertutup bar.
+      const block = categoriesRef.current?.getBoundingClientRect();
+      setCategoriesPassed(Boolean(block) && block.bottom < STICKY_HEIGHT);
+
+      if (pickedRef.current || !mainRef.current) return;
+      const sections = [...mainRef.current.querySelectorAll("[data-category]")]
+        .filter((el) => el.dataset.category !== NEW);
+      if (sections.length === 0) return;
+      // Section pendek di akhir menu tidak akan pernah sampai ke atas layar.
+      const atBottom = window.scrollY > 0
+        && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      const current = atBottom
+        ? sections.at(-1)
+        : sections.findLast((el) => el.getBoundingClientRect().top <= STICKY_HEIGHT + 40) || sections[0];
+      setActiveSection(current.dataset.category);
+    };
+    const onScroll = () => { frame ||= requestAnimationFrame(update); };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [items, showNew, isGrid, isSearching, loading]);
 
   /* ================= CATEGORY SHEET ================= */
 
@@ -290,13 +359,13 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
     if (!sheetOpen) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const onKeyDown = (e) => { if (e.key === "Escape") setSheetOpen(false); };
+    const onKeyDown = (e) => { if (e.key === "Escape") closeSheet(); };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = prev;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [sheetOpen]);
+  }, [sheetOpen, closeSheet]);
 
   /* ================= LOADING ================= */
 
@@ -323,23 +392,21 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
   const takeEager = () => (eagerUsed < eagerBudget ? (eagerUsed++, true) : false);
 
   const renderItems = (list) => (
-    <div className={isGrid ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4" : "flex flex-col gap-1"}>
-      {list.map((item, i) => (
-        <div
-          key={item.id}
-          className="animate-slideUp h-full"
-          style={{ animationDelay: `${Math.min(i, 8) * 40}ms`, animationFillMode: "backwards" }}
-        >
+    <div className={isGrid ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4" : "grid grid-cols-1 md:grid-cols-2 gap-3"}>
+      {list.map((item) => (
+        <div key={item.id} className="card-reveal h-full">
           <MenuItem item={item} isGrid={isGrid} searchTokens={searchTokens} priority={takeEager()} />
         </div>
       ))}
     </div>
   );
 
+  const layoutToggle = <LayoutToggle isGrid={isGrid} onToggle={() => setIsGrid(!isGrid)} />;
+
   const categorySheet = (
     <div
       className="fixed inset-0 z-[9998] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm animate-fadeIn"
-      onClick={() => setSheetOpen(false)}
+      onClick={() => closeSheet()}
     >
       <div
         role="dialog"
@@ -354,9 +421,9 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
         <div className="px-5 pt-3 pb-4 flex items-center justify-between">
           <h2 className="text-[15px] font-black text-gray-900 dark:text-gray-100">Pilih Kategori</h2>
           <button
-            onClick={() => setSheetOpen(false)}
+            onClick={() => closeSheet()}
             aria-label="Tutup"
-            className="w-9 h-9 flex items-center justify-center rounded-full bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400 active:scale-90 transition-transform"
+            className="w-11 h-11 flex items-center justify-center rounded-full bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400 active:scale-90 transition-transform"
           >
             <CloseIcon />
           </button>
@@ -368,19 +435,17 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
           <CategoryChip
             full
             label="Semua Menu"
-            icon="🍽️"
             count={items.length}
-            active={selectedCategory === "ALL"}
-            onClick={() => pickCategory("ALL")}
+            active={false}
+            onClick={() => pickCategory(null)}
           />
           {newItems.length > 0 && (
             <CategoryChip
               full
               label="Menu Baru"
-              icon="✨"
               count={newItems.length}
-              active={selectedCategory === "NEW"}
-              onClick={() => pickCategory("NEW")}
+              active={activeTab === NEW}
+              onClick={() => pickCategory(NEW)}
             />
           )}
           {orderedCategories.map((category) => (
@@ -388,9 +453,8 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
               key={category}
               full
               label={category}
-              icon={categoryIcon(category)}
               count={categoryCounts.get(category) || 0}
-              active={selectedCategory === category}
+              active={activeTab === category}
               onClick={() => pickCategory(category)}
             />
           ))}
@@ -400,195 +464,128 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
   );
 
   return (
-    <div className="bg-[#F8F9FA] dark:bg-[#0a0a0a] min-h-screen font-sans selection:bg-orange-100 flex flex-col items-center pb-32 overflow-x-hidden w-full transition-colors duration-300">
-      {/* Small admin entry point — disembunyikan saat bar ringkas turun supaya
-          keduanya tidak bertabrakan di pojok yang sama */}
-      <Link
-        href="/login"
-        aria-label="Login admin"
-        title="Login admin"
-        className={`fixed left-4 z-50 w-9 h-9 flex items-center justify-center rounded-full bg-white/95 dark:bg-[#1a1a1a]/95 text-gray-500 dark:text-gray-400 hover:text-primary hover:scale-110 active:scale-95 shadow-sm border border-gray-100 dark:border-white/10 transition-all duration-300 ${scrolled ? "opacity-0 pointer-events-none -translate-y-2" : "opacity-100"}`}
-        style={{ top: "max(1rem, calc(env(safe-area-inset-top) + 0.5rem))" }}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-          <polyline points="10 17 15 12 10 7" />
-          <line x1="15" y1="12" x2="3" y2="12" />
-        </svg>
-      </Link>
-
-      {/* ================= BAR RINGKAS (muncul setelah hero lewat) ================= */}
-      {/* Satu baris saja: cari + kategori + layout. Tidak ada rail yang perlu
-          digeser, dan tinggi sticky-nya tetap ~64px. */}
-      <div
-        className={`fixed top-0 left-0 right-0 z-40 transition-all duration-300 ${scrolled ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0 pointer-events-none"}`}
+    /* overflow-x-clip, bukan hidden: hidden menjadikan div ini scroll container
+       dan membuat bar cari yang sticky di bawah berhenti menempel. */
+    <div className="bg-[#F8F9FA] dark:bg-[#0a0a0a] min-h-screen font-sans selection:bg-orange-100 flex flex-col items-center pb-8 overflow-x-clip w-full transition-colors duration-300">
+      {/* ================= HEADER ================= */}
+      {/* Satu baris saja: pelanggan sudah tahu sedang di restoran mana, yang
+          dicari makanannya. */}
+      <header
+        className="w-full bg-white dark:bg-[#121212]"
         style={{ paddingTop: "env(safe-area-inset-top)" }}
       >
-        <div className="bg-white/85 dark:bg-[#0f0f0f]/85 backdrop-blur-xl border-b border-gray-200/60 dark:border-white/10">
-          {/* pr-16, bukan pr-4: ThemeToggle mengambang fixed di pojok kanan atas
-              (right-4, z-50) dan bar ini juga fixed top-0 (z-40) — begitu keduanya
-              tampil bersamaan saat scroll, item paling kanan di baris ini akan
-              tertutup separuh oleh pil tema kecuali diberi ruang aman selebar itu. */}
-          <div className="max-w-2xl mx-auto pl-4 pr-16 py-2.5 flex items-center gap-2">
-            <div className="relative flex-1 min-w-0">
-              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500">
-                <SearchIcon width="16" height="16" />
-              </span>
-              <input
-                ref={stickySearchRef}
-                type="text"
-                value={query}
-                onChange={(e) => handleQueryChange(e.target.value)}
-                onKeyDown={searchKeyDown}
-                /* Baris ini berbagi ruang dengan pil Kategori + toggle tampilan + jarak aman
-                   ThemeToggle yang mengambang di pojok — placeholder pendek karena ikon kaca
-                   pembesar sudah menjelaskan konteksnya, sementara "Cari menu…" kepotong jadi
-                   satu huruf saja di lebar layar seperti ini. */
-                placeholder="Cari…"
-                aria-label="Cari menu"
-                enterKeyHint="search"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                tabIndex={scrolled ? 0 : -1}
-                className="w-full h-11 pl-10 pr-9 rounded-xl bg-gray-100/80 dark:bg-white/[0.06] border border-transparent focus:border-primary/40 focus:bg-white dark:focus:bg-white/[0.09] text-[14px] font-semibold text-gray-800 dark:text-gray-100 placeholder:font-medium placeholder:text-gray-400 dark:placeholder:text-gray-500 outline-none transition-all duration-200"
-              />
-              {query && (
-                <button
-                  onClick={clearQuery}
-                  aria-label="Hapus pencarian"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-full bg-gray-200/80 dark:bg-white/10 text-gray-500 dark:text-gray-400 active:scale-90 transition-transform"
-                >
-                  <CloseIcon width="12" height="12" />
-                </button>
-              )}
-            </div>
-
-            <button
-              onClick={() => setSheetOpen(true)}
-              aria-haspopup="dialog"
-              className={`h-11 max-w-[42%] px-3 rounded-xl inline-flex items-center gap-1.5 text-[13px] font-bold border transition-colors shrink-0
-                ${selectedCategory === "ALL"
-                  ? "bg-white dark:bg-white/5 text-gray-600 dark:text-gray-300 border-gray-200/70 dark:border-white/10"
-                  : "bg-gradient-to-r from-primary to-secondary text-white border-transparent shadow-md shadow-primary/25"
-                }`}
-            >
-              <span className="text-[15px] leading-none">
-                {selectedCategory === "ALL" ? "🍽️" : selectedCategory === "NEW" ? "✨" : categoryIcon(selectedCategory)}
-              </span>
-              <span className="capitalize truncate">
-                {selectedCategory === "ALL" ? "Kategori" : selectedCategory === "NEW" ? "Baru" : selectedCategory}
-              </span>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 opacity-70">
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
-            </button>
-
-            <LayoutToggle isGrid={isGrid} onToggle={() => setIsGrid(!isGrid)} className="h-11 w-[68px] shrink-0" />
-          </div>
-        </div>
-      </div>
-
-      {/* ================= HERO HEADER ================= */}
-      {/* Soft color hint via plain CSS gradient (no blur filter) — blur-3xl was two GPU-composited
-          blur passes on every load, one of the biggest perf costs on older/low-end devices. */}
-      <header
-        className="w-full relative bg-white dark:bg-white/[0.03] pb-12 pt-16 rounded-b-[2.5rem] shadow-[0_4px_30px_rgba(0,0,0,0.03)] z-10 overflow-hidden"
-        style={{
-          backgroundImage:
-            "radial-gradient(ellipse 420px 280px at 85% -10%, rgba(255,87,34,0.10), transparent 70%), radial-gradient(ellipse 420px 280px at 5% -10%, rgba(59,130,246,0.08), transparent 70%)",
-        }}
-      >
-        <div className="relative z-10 flex flex-col items-center px-4 animate-fadeIn">
-          <div className="mb-5 relative overflow-visible animate-popIn">
-            <NextImage
-              src={driveImageUrl(process.env.NEXT_PUBLIC_CAFE_LOGO, 220)}
-              alt="Logo Cafe"
-              width={110}
-              height={110}
-              sizes="110px"
-              /* Logo adalah LCP candidate di atas lipatan: jangan pernah lazy. */
-              priority
-              className="w-[110px] h-[110px] object-contain rounded-[1.5rem] shadow-lg border-4 border-white dark:border-white/10 bg-white"
-            />
-          </div>
-          <h1 className="text-[26px] sm:text-[32px] font-black font-jakarta bg-gradient-to-r from-primary via-orange-500 to-secondary bg-clip-text text-transparent tracking-[-0.03em] leading-[1.1] text-center max-w-md">
+        <div className="max-w-2xl mx-auto px-4 pt-3 pb-1 flex items-center gap-2.5 min-[360px]:gap-3">
+          <NextImage
+            src={driveImageUrl(process.env.NEXT_PUBLIC_CAFE_LOGO, 220)}
+            alt=""
+            width={56}
+            height={56}
+            sizes="56px"
+            /* Di atas lipatan: jangan pernah lazy. */
+            priority
+            className="w-14 h-14 shrink-0 object-contain rounded-xl bg-white"
+          />
+          <h1 className="flex-1 min-w-0 text-[17px] min-[360px]:text-[20px] sm:text-[24px] font-black font-jakarta text-gray-900 dark:text-white tracking-[-0.02em] leading-tight">
             {process.env.NEXT_PUBLIC_CAFE_NAME}
           </h1>
-          <div className="mt-4 inline-flex items-center gap-1.5 bg-gray-100 dark:bg-white/10 px-3 py-1.5 rounded-full">
-            <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
-            <span className="text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-gray-400">Digital Menu</span>
+          <div className="flex shrink-0">
+            <ThemeToggle inline labeled />
           </div>
+        </div>
+      </header>
 
-          {/* SEARCH FIELD UTAMA — target pertama setelah nama kafe, ukuran penuh
-              dan tidak berebut ruang dengan filter kategori. */}
-          <div className="relative w-full max-w-md mt-7">
-            <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500">
+      {/* ================= BAR CARI (STICKY) ================= */}
+      {/* Satu kolom cari untuk seluruh halaman: menempel di atas saat digulir,
+          jadi tidak perlu salinan kedua. Isinya hanya cari + Kategori supaya
+          tetap muat di HP 320px. */}
+      <div
+        className="sticky top-0 z-40 w-full bg-white/95 dark:bg-[#121212]/95 backdrop-blur-md border-b border-gray-200/60 dark:border-white/10"
+        style={{ paddingTop: categoriesPassed ? "env(safe-area-inset-top)" : undefined }}
+      >
+        <div className="max-w-2xl mx-auto px-4 py-2.5 flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 dark:text-gray-400">
               <SearchIcon />
             </span>
+            {/* text-16px: di bawah itu iOS Safari otomatis zoom saat kolom disentuh. */}
             <input
-              ref={heroSearchRef}
+              ref={searchRef}
               type="text"
               value={query}
               onChange={(e) => handleQueryChange(e.target.value)}
               onKeyDown={searchKeyDown}
-              placeholder="Cari menu, kategori, atau harga…"
+              placeholder="Cari menu…"
               aria-label="Cari menu"
               enterKeyHint="search"
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="off"
               spellCheck={false}
-              className="w-full h-[52px] pl-12 pr-12 rounded-2xl bg-gray-50 dark:bg-white/[0.06] border border-gray-200/80 dark:border-white/10 text-[15px] font-semibold text-gray-800 dark:text-gray-100 placeholder:font-medium placeholder:text-gray-400 dark:placeholder:text-gray-500 outline-none focus:bg-white dark:focus:bg-white/[0.09] focus:border-primary/40 focus:ring-4 focus:ring-primary/10 focus:shadow-[0_10px_30px_rgba(0,0,0,0.06)] transition-all duration-200"
+              className="w-full h-11 pl-11 pr-11 rounded-xl bg-gray-100 dark:bg-white/[0.06] border border-transparent focus:border-brand dark:focus:border-white/40 focus:bg-white dark:focus:bg-white/[0.09] text-[16px] font-semibold text-gray-800 dark:text-gray-100 placeholder:font-medium placeholder:text-gray-500 dark:placeholder:text-gray-400 outline-none transition-colors duration-200"
             />
             {query && (
               <button
                 onClick={clearQuery}
                 aria-label="Hapus pencarian"
-                className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-full bg-gray-200/80 dark:bg-white/10 text-gray-500 dark:text-gray-400 hover:bg-gray-300/80 dark:hover:bg-white/20 active:scale-90 transition-all"
+                className="absolute right-0 top-0 w-11 h-11 flex items-center justify-center text-gray-500 dark:text-gray-400"
               >
                 <CloseIcon />
               </button>
             )}
           </div>
-        </div>
-      </header>
 
-      {/* ================= FILTER KATEGORI (WRAP, TANPA GESER) ================= */}
-      {allCategories.length > 0 && (
-        <div className="w-full max-w-2xl px-4 mt-6">
-          <div className="flex items-center justify-between mb-3 px-1">
-            <h2 className="text-[11px] font-black uppercase tracking-[0.2em] text-gray-400 dark:text-gray-500">
+          {categoriesPassed && !isSearching && (
+            <button
+              onClick={openSheet}
+              aria-haspopup="dialog"
+              className="h-11 px-3 rounded-xl inline-flex items-center gap-1.5 text-[13px] font-bold border shrink-0 bg-white dark:bg-white/5 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-white/10 active:scale-95 transition-transform animate-fadeIn"
+            >
+              Kategori
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 opacity-70">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+          )}
+        </div>
+        {allCategories.length > 0 && (
+          <CategoryTabs
+            tabs={tabs}
+            active={activeTab}
+            visible={categoriesPassed && !isSearching}
+            onPick={pickCategory}
+          />
+        )}
+      </div>
+
+      {/* ================= KATEGORI (WRAP, TANPA GESER) ================= */}
+      {/* Disembunyikan saat mencari supaya hasil langsung di bawah kolom cari. */}
+      {allCategories.length > 0 && !isSearching && (
+        <div ref={categoriesRef} className="w-full max-w-2xl px-4 mt-3">
+          <div className="flex items-center justify-between mb-2 min-h-[44px]">
+            <h2 className="text-[15px] font-black text-gray-900 dark:text-gray-100">
               Kategori
             </h2>
-            <LayoutToggle isGrid={isGrid} onToggle={() => setIsGrid(!isGrid)} withLabel className="h-9 w-auto" />
+            <PromoBanner />
           </div>
 
           <div className="flex flex-wrap gap-2">
             <CategoryChip
               label="Semua"
-              icon="🍽️"
-              count={items.length}
-              active={selectedCategory === "ALL"}
-              onClick={() => pickCategory("ALL")}
+              active={!showNew}
+              onClick={() => pickCategory(null)}
             />
             {newItems.length > 0 && (
               <CategoryChip
                 label="Baru"
-                icon="✨"
-                count={newItems.length}
-                active={selectedCategory === "NEW"}
-                onClick={() => pickCategory("NEW")}
+                active={showNew}
+                onClick={() => pickCategory(NEW)}
               />
             )}
             {visibleCategories.map((category) => (
               <CategoryChip
                 key={category}
                 label={category}
-                icon={categoryIcon(category)}
-                count={categoryCounts.get(category) || 0}
-                active={selectedCategory === category}
+                className={shortlist.includes(category) ? "" : "animate-popIn"}
                 onClick={() => pickCategory(category)}
               />
             ))}
@@ -596,9 +593,10 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
             {hiddenCount > 0 && (
               <button
                 onClick={() => setExpandCategories((v) => !v)}
-                className="h-10 px-3.5 rounded-xl text-[13px] font-bold inline-flex items-center gap-1.5 border border-dashed border-gray-300 dark:border-white/20 text-gray-500 dark:text-gray-400 hover:border-primary/50 hover:text-primary transition-colors active:scale-95"
+                aria-expanded={expandCategories}
+                className="h-11 px-3 rounded-xl text-[13px] font-bold inline-flex items-center gap-1.5 border border-dashed border-gray-300 dark:border-white/20 text-gray-600 dark:text-gray-300 transition-colors active:scale-95"
               >
-                {expandCategories ? "Lebih sedikit" : `+${hiddenCount} lainnya`}
+                {expandCategories ? "Lebih sedikit" : `+${orderedCategories.length - visibleCategories.length} lainnya`}
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" className={`transition-transform duration-200 ${expandCategories ? "rotate-180" : ""}`}>
                   <polyline points="6 9 12 15 18 9" />
                 </svg>
@@ -609,13 +607,13 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
       )}
 
       {/* ================= MENU CONTENT ================= */}
-      <main ref={mainRef} className="w-full max-w-2xl px-4 mt-7 relative z-0">
+      <main ref={mainRef} className="w-full max-w-2xl px-4 mt-4 relative z-0">
         {items.length === 0 ? (
           <div className="py-20 text-center flex flex-col items-center">
             <div className="w-20 h-20 bg-gray-100 dark:bg-white/5 rounded-full flex items-center justify-center mb-4">
               <span className="text-3xl opacity-40">🍽️</span>
             </div>
-            <p className="text-gray-400 dark:text-gray-500 text-sm font-bold">Menu sedang disiapkan.</p>
+            <p className="text-gray-400 dark:text-gray-500 text-sm font-bold">Menu belum tersedia</p>
           </div>
         ) : isSearching ? (
           /* ================= HASIL PENCARIAN ================= */
@@ -634,54 +632,40 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
               </p>
               <button
                 onClick={clearQuery}
-                className="h-10 px-5 rounded-full bg-gradient-to-r from-primary to-secondary text-white text-xs font-bold shadow-md shadow-primary/30 active:scale-95 transition-transform"
+                className="h-10 px-5 rounded-full bg-brand text-white text-xs font-bold active:scale-95 transition-transform"
               >
                 Hapus pencarian
               </button>
             </div>
           ) : (
             <section className="mb-8 animate-fadeIn">
-              <div className="flex items-center gap-2.5 mb-4 px-2">
-                <span className="w-7 h-7 flex items-center justify-center rounded-full bg-gradient-to-br from-primary/10 to-secondary/10 dark:from-primary/15 dark:to-secondary/15 text-sm">
-                  🔍
-                </span>
-                <h2 className="text-sm font-black uppercase tracking-[0.15em] text-gray-900 dark:text-gray-100">
-                  {searchResults.length} Hasil
-                </h2>
-                <div className="flex-1 h-px bg-gradient-to-r from-gray-200 dark:from-white/10 to-transparent"></div>
-              </div>
+              <SectionHeading title={`${searchResults.length} Hasil`} action={layoutToggle} />
               {renderItems(searchResults)}
             </section>
           )
-        ) : selectedCategory === "NEW" ? (
-          <section className="mb-8 animate-fadeIn">
-            <div className="flex items-center gap-2.5 mb-4 px-2">
-              <span className="w-7 h-7 flex items-center justify-center rounded-full bg-gradient-to-br from-primary/10 to-secondary/10 dark:from-primary/15 dark:to-secondary/15 text-sm">
-                ✨
-              </span>
-              <h2 className="text-sm font-black uppercase tracking-[0.15em] text-gray-900 dark:text-gray-100">
-                Menu Baru
-              </h2>
-              <div className="flex-1 h-px bg-gradient-to-r from-gray-200 dark:from-white/10 to-transparent"></div>
-            </div>
+        ) : showNew ? (
+          <section data-category={NEW} className="mb-8 animate-fadeIn" style={{ scrollMarginTop: STICKY_HEIGHT }}>
+            <SectionHeading title="Menu Baru" action={layoutToggle} />
             {renderItems(newItems)}
           </section>
         ) : (
-          displayCategories.map((category) => {
-            const itemsInCategory = filteredItems.filter((i) => i.category === category);
+          displayCategories.map((category, index) => {
+            const isFirstSection = index === 0;
+            const isUncategorized = category === UNCATEGORIZED;
+            // Yang terlaris tampil duluan di kategorinya; urutan lain tetap.
+            const itemsInCategory = items
+              .filter((i) => (isUncategorized ? !i.category : i.category === category))
+              .sort((a, b) => Number(isTopSeller(b)) - Number(isTopSeller(a)));
             if (itemsInCategory.length === 0) return null;
 
             return (
-              <section key={category} className="mb-8 animate-fadeIn">
-                <div className="flex items-center gap-2.5 mb-4 px-2">
-                  <span className="w-7 h-7 flex items-center justify-center rounded-full bg-gradient-to-br from-primary/10 to-secondary/10 dark:from-primary/15 dark:to-secondary/15 text-sm">
-                    {categoryIcon(category)}
-                  </span>
-                  <h2 className="text-sm font-black uppercase tracking-[0.15em] text-gray-900 dark:text-gray-100">
-                    {category}
-                  </h2>
-                  <div className="flex-1 h-px bg-gradient-to-r from-gray-200 dark:from-white/10 to-transparent"></div>
-                </div>
+              <section key={category} data-category={category} className="mb-8 animate-fadeIn" style={{ scrollMarginTop: STICKY_HEIGHT }}>
+                {(!isUncategorized || isFirstSection) && (
+                  <SectionHeading
+                    title={isUncategorized ? "Menu" : category}
+                    action={isFirstSection ? layoutToggle : null}
+                  />
+                )}
                 {renderItems(itemsInCategory)}
               </section>
             );
@@ -689,7 +673,12 @@ export default function MenuClientView({ initialItems, cafeId, cafeName }) {
         )}
       </main>
 
-      <PromoBanner />
+      {/* Bukan untuk pelanggan, jadi ditaruh paling bawah. */}
+      <div className="w-full max-w-2xl px-4 flex items-center justify-center text-[13px] font-semibold text-gray-500 dark:text-gray-400">
+        <Link href="/login" className="min-h-[44px] flex items-center underline underline-offset-4">
+          Login admin
+        </Link>
+      </div>
 
       {mounted && sheetOpen && createPortal(categorySheet, document.body)}
     </div>
