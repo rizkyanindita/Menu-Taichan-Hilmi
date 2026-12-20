@@ -6,6 +6,7 @@ import Link from "next/link";
 import { db } from "@/lib/firebase";
 import { doc, onSnapshot } from "firebase/firestore";
 import { searchMenuItems, tokenize } from "@/lib/menuSearch";
+import { isNewCategory } from "@/lib/newCategory";
 import NextImage from "next/image";
 import MenuItem, { isTopSeller } from "./MenuItem";
 import { driveImageUrl } from "@/lib/driveImage";
@@ -23,10 +24,6 @@ const VISIBLE_CATEGORIES = 4;
 // extra) didorong ke overflow — orang jarang membuka menu untuk mencari itu duluan.
 const PINNED_CATEGORIES = [/paket|hemat/, /minum|drink|beverage|kopi|coffee/];
 const DEMOTED_CATEGORY = /tambah|extra|topping|add\s?on|pelengkap/;
-
-// Kategori menu baru selalu tampil paling atas, di mana pun posisinya di database.
-const NEW_CATEGORY = /^(new menu|menu baru|new|baru)$/i;
-const isNewCategory = (category) => NEW_CATEGORY.test(String(category).trim());
 
 // Kunci semu buat item tanpa `category` (mis. dari opsi "Tidak Ada Kategori" di
 // dashboard) — dipakai supaya mereka tetap punya section sendiri saat filter

@@ -98,7 +98,7 @@ function DashboardContent() {
 
     if (role === 'owner') {
         return (
-            <div className="space-y-8">
+            <div className="space-y-4 sm:space-y-8">
                 <div className="flex justify-between items-center">
                     <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">Owner Dashboard</h1>
                     {/* <button
@@ -109,8 +109,8 @@ function DashboardContent() {
                     </button> */}
                 </div>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                    <Insights />
                     <MenuManager />
+                    <Insights />
                 </div>
             </div>
         );
